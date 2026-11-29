@@ -172,6 +172,39 @@ def _neutral_registration(sentence):
         rf'|(?:please )?(?:register|sign up) (?:first|in advance|before (?:attending|{submit})))\.',sentence))
 
 
+def date_qualification(sentence):
+    """Recognize a qualification of a date, not the status of a room or a document."""
+    subject = (r'(?P<subject>(?:(?:the|this|that|our|its) )?'
+               r'(?:(?:above|listed|previously listed|published|stated|proposed|binding|final|'
+               r'abstract|paper|submission|registration|payment|event|workshop|conference|attendance) )*'
+               r'(?:date|deadline|cutoff)(?: (?:above|listed above|given above|noted above|shown above))?|it)')
+    match = re.fullmatch(subject + r' (?:is|was|remains|may be|might be|could be) (.+?)[.!]?', sentence, re.I)
+    if match:
+        predicate = match[2].casefold().rstrip('.!')
+        explicit = r'(?:(?:just|merely|only) )?(?:(?:a|an) )?(?:placeholder|place-holder|dummy date|example date|illustrative date)'
+        denial = r'not (?:a |an |the )?(?:binding|valid|actual|official|final)(?: (?:date|deadline|cutoff))?|no longer (?:binding|valid|in effect)'
+        tentative = r'(?:(?:only|still) )?(?:an? )?(?:estimate|tentative|provisional|unconfirmed|subject to confirmation|not yet confirmed)'
+        if re.fullmatch(explicit + '|' + denial, predicate):
+            decisive = not re.search(r'\b(?:may|might|could) be\b', sentence, re.I)
+            return match['subject'], 'withdrawn' if decisive else 'unconfirmed'
+        if re.fullmatch(tentative, predicate):
+            return match['subject'], 'unconfirmed'
+    future = re.fullmatch(r'(?:(?:the (?:publisher|organizers?)|we) will (?:publish|announce|confirm) '
+                          + subject + r'|'+ subject.replace('(?P<subject>', '(?P<passive>') +
+                          r' will be (?:published|announced|confirmed)) (?:separately|later|in due course)[.!]?', sentence, re.I)
+    if future:
+        return future['subject'] or future['passive'], 'unconfirmed'
+    return None
+
+
+def date_purpose(reference):
+    if re.search(r'\b(?:event|workshop|conference|attendance)\b', reference, re.I):
+        return EVENT
+    if re.search(r'\bpayment\b', reference, re.I):
+        return 'payment deadline'
+    return _role_cue(reference)
+
+
 def _joint_uncertainty(sentence):
     named = (re.search(r'\b(?:both|neither|two)\b.*?\b(?:changes?|new dates?|amendments?|revisions?)\b',sentence,re.I)
              or (re.search(r'\b(?:attendance|workshop|event|meeting|session|activity|forum|conference)\b',sentence,re.I)
@@ -269,6 +302,8 @@ def parse_mixed(text):
     submissions=[]
     registration=[]
     submission_notes=[]
+    disavowed = []
+    previous_qualification = None
     def claim(kind, old, new, source):
         fact=located_fact(kind,issuer,title,old,new,heading,source)
         fact['sentence']=source[2]
@@ -315,7 +350,7 @@ def parse_mixed(text):
         if ambiguity or framed or info[0] == 'review':
             issue(SUBMIT, source, 'The call is unconfirmed or its publisher or subject requires verification.')
     relevant = bool(calls) or framed
-    for source in clauses:
+    for index, source in enumerate(clauses):
         if source in identifiable or source in preamble:
             continue
         sentence = canonical(source)
@@ -331,6 +366,32 @@ def parse_mixed(text):
             relevant=True
             for role in (EVENT,SUBMIT):
                 issue(role,source,'The publisher qualifies both the attendance change and the submission change.')
+            continue
+        qualification = date_qualification(sentence)
+        if qualification:
+            reference, status = qualification
+            relevant = True
+            previous = clauses[index - 1] if index else None
+            role = date_purpose(reference)
+            previous_role = None
+            if previous:
+                previous_role = date_purpose(previous[2])
+                if previous_qualification and previous_qualification[0] == index - 1:
+                    previous_role = previous_qualification[1]
+            purpose = role or previous_role
+            if not purpose:
+                # An unbound date qualifier in a call cannot establish a firm cutoff.
+                purpose = SUBMIT if calls else EVENT
+            previous_qualification = index, purpose
+            issue(purpose, source, 'The publisher qualifies this date. Confirm the binding date before using it.')
+            if purpose == SUBMIT and status == 'withdrawn' and calls and not (ambiguity or framed):
+                candidates = [s for s in submissions if s['kind'] in ('open', 'move')]
+                if not role:
+                    candidates = [s for s in candidates if previous and
+                                  (s['line'], s['sentence']) == (previous[0], previous[2])]
+                days = {s['new'] for s in candidates}
+                if len(days) == 1:
+                    disavowed.append((days.pop(), source))
             continue
         term=sentence.replace(' extended only the abstract submission deadline',' extended the abstract submission deadline',1)
         extended=extension_terms(term)
@@ -452,6 +513,14 @@ def parse_mixed(text):
     if calls and not submissions and not any(r['role'] == SUBMIT for r in reviews):
         issue(SUBMIT, heading, 'The publisher has not provided a confirmed submission deadline.')
     submission_rows=evaluate(submissions,SUBMIT)
+    if len(submission_rows) == 1 and submission_rows[0]['kind'] == 'review' and disavowed:
+        days = {day for day, _ in disavowed}
+        dated_claims = {s['new'] for s in submissions}
+        if len(days) == 1 and days == dated_claims and all(info[0] != 'review' for _, info in calls):
+            day, source = disavowed[0]
+            held = submission_rows[0]
+            held.update(qualified_day=day, line=source[0], quote=source[1], sentence=source[2],
+                        reason='The publisher explicitly identifies this date as nonbinding.')
     event_rows=evaluate(attendance,EVENT)
     if len({r['day'] for r in registration})>1:
         for r in registration:

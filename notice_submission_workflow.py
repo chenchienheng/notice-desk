@@ -34,6 +34,9 @@ def history_lines(history):
         result.append(f"- **{title}** — {issuer}: {dates}")
         result.append(f"  Saved source snapshot {row['snapshot_hash'][:12]}. Publisher and call: {original_statement}")
         result.append(f"  Deadline evidence: {amendment_statement}")
+        if row.get('qualification_quote'):
+            result.append(f"  Historical only; the publisher qualified this date at "
+                          f"{source} L{row['qualification_line']}: {row['qualification_quote']}")
     return result
 
 def pending_by_uid(reviews, history):
@@ -190,7 +193,7 @@ def apply_calls(db, candidates, trace):
 
     def record(item, blocked=None):
         name, raw, facts = item
-        copy = dict(facts, kind='review') if blocked else facts
+        copy = dict(facts, kind='review', qualified_day=None) if blocked else facts
         result = accept_call(db, name, raw, copy)
         status = result['decision']
         reason = blocked or facts.get('reason') or result['reason']
@@ -211,11 +214,15 @@ def apply_calls(db, candidates, trace):
         opens = []
         moves = []
         unclear = any(f['kind']=='review' for _,_,f in items)
+        source_count = len({name for name, _, _ in items})
         for item in items:
             facts = item[2]
             key = (facts['kind'], facts.get('old'))
             if facts['kind'] == 'review':
-                record(item)
+                if facts.get('qualified_day') and source_count > 1:
+                    record(item, 'Multiple sources for this call require comparison before retiring an accepted date.')
+                else:
+                    record(item)
             elif key in clashes:
                 record(item, 'Competing submission deadlines from this publisher. Compare the cited sources before changing the reminder.')
             elif unclear:
@@ -303,7 +310,7 @@ def add_call_report(inbox, output, report):
             locator='L'+str(claim['line'])
             quote=claim['quote']
             rows=[r for r in rows if not (r['locator']==locator and r.get('status')=='review' and r['day'] in (claim['old'],claim['new']))]
-            current=accepted['seq']==live[uid]['seq']
+            current=accepted['seq']==live.get(uid, {}).get('seq')
             status='current' if current else 'historical'
             if claim['old']:
                 rows.append(dict(role='historical submission deadline',day=claim['old'],locator=locator,quote=quote,status='historical'))
@@ -328,7 +335,7 @@ def add_call_report(inbox, output, report):
             ids.append(item[0] if item else None)
             if item:
                 evidence['status']=item[1]
-        if ids and all(ids) and len(set(ids))==1 and ids[0] not in unresolved:
+        if ids and all(ids) and len(set(ids))==1 and ids[0] in live and ids[0] not in unresolved:
             group['role']='verified submission deadline history'
             group['decision']='Current submission deadline: '+live[ids[0]]['new_date']+'. See the verified source history.'
 
