@@ -29,6 +29,8 @@ def history_lines(history):
         issuer, title = row['issuer'], row['title']
         source = row['source_name']
         dates = (row['old_date'] + ' → ' if row['old_date'] else 'Opened ') + row['new_date']
+        if row['old_date'] == row['new_date']:
+            dates = 'Reinstated ' + row['new_date']
         original_statement = f"{source} L{row['header_line']}: {row['header_quote']}"
         amendment_statement = f"{source} L{row['source_line']}: {row['source_quote']}"
         result.append(f"- **{title}** — {issuer}: {dates}")
@@ -36,7 +38,7 @@ def history_lines(history):
         result.append(f"  Deadline evidence: {amendment_statement}")
         if row.get('qualification_quote'):
             result.append(f"  Historical only; the publisher qualified this date at "
-                          f"{source} L{row['qualification_line']}: {row['qualification_quote']}")
+                          f"{row.get('qualification_source') or source} L{row['qualification_line']}: {row['qualification_quote']}")
     return result
 
 def pending_by_uid(reviews, history):
@@ -79,9 +81,10 @@ def locate_current_sources(inbox, rows):
             fact = parse_call(text)
             claims = [fact.get('original_facts'), fact] if fact else []
         for claim in claims:
-            if not claim or claim['kind'] not in ('open', 'move'):
+            if not claim or claim['kind'] not in ('open', 'move', 'restore'):
                 continue
-            edge = claim['issuer'], claim['title'], claim['old'], claim['new']
+            old = claim['new'] if claim['kind'] == 'restore' else claim['old']
+            edge = claim['issuer'], claim['title'], old, claim['new']
             if edge == (row['issuer'], row['title'], row['old_date'], row['new_date']):
                 row['current_source'] = dict(name=name, line=claim['line'], quote=claim['quote'])
                 break
@@ -193,10 +196,13 @@ def apply_calls(db, candidates, trace):
 
     def record(item, blocked=None):
         name, raw, facts = item
-        copy = dict(facts, kind='review', qualified_day=None) if blocked else facts
+        if blocked and facts['kind'] == 'restore':
+            copy = dict(facts, restore_blocked=True)
+        else:
+            copy = dict(facts, kind='review', qualified_day=None) if blocked else facts
         result = accept_call(db, name, raw, copy)
         status = result['decision']
-        reason = blocked or facts.get('reason') or result['reason']
+        reason = blocked or (facts.get('reason') if status == 'submission_review' else None) or result['reason']
         row = dict(id=result['uid'], source=name, date_role='submission deadline',
                    person=facts['issuer'], title=facts['title'], submission_status=status,
                    decision='review' if status == 'submission_review' else status,
@@ -210,19 +216,24 @@ def apply_calls(db, candidates, trace):
         return result
 
     for (issuer,title), items in groups.items():
-        clashes = competing(facts for _,_,facts in items)
-        opens = []
-        moves = []
-        unclear = any(f['kind']=='review' for _,_,f in items)
-        source_count = len({name for name, _, _ in items})
-        for item in items:
+        uid = submission_uid(issuer,title)
+        withdrawals = [i for i in items if i[2].get('qualified_day')]
+        restorations = [i for i in items if i[2]['kind'] == 'restore']
+        ordinary = [i for i in items if not i[2].get('qualified_day') and i[2]['kind'] != 'restore']
+        # A fresh withdrawal and a fresh restoration in one inventory have no
+        # proven order. A saved older withdrawal may coexist with a new decision.
+        fresh_withdrawn_days = {f['qualified_day'] for _,raw,f in withdrawals if not
+            db.execute('SELECT 1 FROM call_withdraw_receipts WHERE uid=? AND snapshot_hash=?',
+                       (uid,hashlib.sha256(raw).hexdigest())).fetchone()}
+        clashes = competing(facts for _,_,facts in ordinary)
+        opens, moves = [], []
+        unclear = any(f['kind']=='review' for _,_,f in ordinary)
+        trace_start = len(trace)
+        for item in ordinary:
             facts = item[2]
             key = (facts['kind'], facts.get('old'))
             if facts['kind'] == 'review':
-                if facts.get('qualified_day') and source_count > 1:
-                    record(item, 'Multiple sources for this call require comparison before retiring an accepted date.')
-                else:
-                    record(item)
+                record(item)
             elif key in clashes:
                 record(item, 'Competing submission deadlines from this publisher. Compare the cited sources before changing the reminder.')
             elif unclear:
@@ -234,7 +245,6 @@ def apply_calls(db, candidates, trace):
                 moves.append(item)
         for item in opens:
             record(item)
-        uid = submission_uid(issuer,title)
         while moves:
             active = db.execute('SELECT new_date FROM call_ledger WHERE uid=? ORDER BY seq DESC LIMIT 1',(uid,)).fetchone()
             day = active[0] if active else None
@@ -246,6 +256,28 @@ def apply_calls(db, candidates, trace):
             for item in ready:
                 record(item)
                 moves.remove(item)
+        for item in withdrawals:
+            record(item)
+        for item in restorations:
+            day = item[2]['new']
+            blocked = unclear or bool(clashes) or day in fresh_withdrawn_days
+            record(item, 'The order or scope of the publisher decisions needs verification.' if blocked else None)
+        latest = db.execute("""SELECT old_date,new_date FROM call_ledger WHERE uid=?
+            AND seq=(SELECT MAX(seq) FROM call_ledger WHERE uid=?)
+            AND seq NOT IN (SELECT ledger_seq FROM call_qualifications)""",(uid,uid)).fetchone()
+        if latest and latest[0] == latest[1]:
+            # An exact replay of a prior opening is only historical after a confirmed restoration.
+            replay_keys = set()
+            for name, raw, facts in opens:
+                digest = facts.get('original_hash') or hashlib.sha256(raw).hexdigest()
+                if facts['new'] == latest[1] and db.execute("""SELECT 1 FROM call_ledger WHERE
+                        uid=? AND old_date IS NULL AND new_date=? AND source_hash=? AND source_line=?""",
+                        (uid,latest[1],digest,facts['line'])).fetchone():
+                    replay_keys.add((name,facts['line']))
+            for row in trace[trace_start:]:
+                if (row.get('source'),row.get('source_line')) in replay_keys:
+                    row.update(decision='submission_replay',submission_status='submission_replay',
+                               reason='This opening predates the verified restoration.')
 
 
 def add_call_report(inbox, output, report):

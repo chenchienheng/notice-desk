@@ -35,6 +35,17 @@ def init_calls(db):
         source_line INTEGER NOT NULL, source_quote TEXT NOT NULL, source_bytes BLOB NOT NULL,
         UNIQUE(uid,snapshot_hash)
     )""")
+    db.execute("""CREATE TABLE IF NOT EXISTS call_withdraw_receipts (
+        uid TEXT NOT NULL, snapshot_hash TEXT NOT NULL, ledger_seq INTEGER NOT NULL,
+        PRIMARY KEY(uid,snapshot_hash)
+    )""")
+    db.execute("""INSERT OR IGNORE INTO call_withdraw_receipts
+        SELECT uid,snapshot_hash,ledger_seq FROM call_qualifications""")
+    # Receipt of a restoration before a withdrawal is not a later authorization.
+    db.execute("""CREATE TABLE IF NOT EXISTS call_restore_receipts (
+        uid TEXT NOT NULL, snapshot_hash TEXT NOT NULL, applied INTEGER NOT NULL,
+        PRIMARY KEY(uid, snapshot_hash)
+    )""")
     if 'snapshot_hash' not in {row[1] for row in db.execute('PRAGMA table_info(call_ledger)')}:
         db.execute('ALTER TABLE call_ledger ADD COLUMN snapshot_hash TEXT')
 
@@ -93,6 +104,55 @@ def is_day(value):
         return False
 
 
+def qualify_day(db, uid, day, source, raw, line, quote):
+    """Tie a withdrawal to the last accepted revision of that publisher, call and day."""
+    digest = hashlib.sha256(raw).hexdigest()
+    latest = db.execute("SELECT seq,new_date FROM call_ledger WHERE uid=? ORDER BY seq DESC LIMIT 1",
+                        (uid,)).fetchone()
+    earlier = db.execute("SELECT ledger_seq FROM call_withdraw_receipts WHERE uid=? AND snapshot_hash=?",
+                         (uid,digest)).fetchone()
+    if earlier:
+        if latest and latest[0] != earlier[0]:
+            return 'submission_replay', 'This withdrawal concerns an earlier revision.'
+    elif latest and latest[1] == day:
+        db.execute("INSERT INTO call_withdraw_receipts VALUES(?,?,?)",(uid,digest,latest[0]))
+        db.execute("""INSERT OR IGNORE INTO call_qualifications
+            (ledger_seq,uid,source_name,snapshot_hash,source_line,source_quote,source_bytes)
+            VALUES(?,?,?,?,?,?,?)""", (latest[0],uid,source,digest,line,quote,raw))
+    return 'submission_review', 'The publisher withdrew the binding date. Check for a later explicit decision.'
+
+
+def restore_day(db, uid, source, raw, facts, blocked):
+    digest = hashlib.sha256(raw).hexdigest()
+    prior = db.execute("SELECT applied FROM call_restore_receipts WHERE uid=? AND snapshot_hash=?",
+                       (uid,digest)).fetchone()
+    if prior:
+        if prior[0]:
+            return 'submission_replay', 'This restoration was already processed.'
+        return 'submission_review', 'This notice did not follow a verified matching withdrawal.'
+    # Copy the same day as both ends of a new ledger edge to preserve the qualification,
+    # UID, restoration evidence and a distinct calendar revision.
+    latest = db.execute("""SELECT q.ledger_seq FROM call_ledger l
+        JOIN call_qualifications q ON q.ledger_seq=l.seq
+        WHERE l.seq=(SELECT MAX(seq) FROM call_ledger WHERE uid=?) AND l.new_date=?""",
+        (uid,facts['new'])).fetchone()
+    # Generic restoration text cannot identify which withdrawal it answers after
+    # multiple cycles on the same day. An unseen variation could be a delayed copy.
+    cycles = db.execute("""SELECT count(*) FROM call_qualifications q JOIN call_ledger l
+        ON l.seq=q.ledger_seq WHERE l.uid=? AND l.new_date=?""", (uid,facts['new'])).fetchone()[0]
+    applied = bool(latest and cycles == 1 and not blocked)
+    db.execute("INSERT INTO call_restore_receipts VALUES(?,?,?)", (uid,digest,int(applied)))
+    if not applied:
+        return 'submission_review', 'The notice needs an unambiguous prior withdrawal. Verify the specific revision with the publisher.'
+    db.execute("""INSERT INTO call_ledger
+        (uid,issuer,title,old_date,new_date,source_name,source_hash,snapshot_hash,source_line,
+         source_quote,header_line,header_quote,source_bytes) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+        (uid,facts['issuer'],facts['title'],facts['new'],facts['new'],source,
+         facts.get('original_hash') or digest,digest,facts['line'],facts['quote'],
+         facts['header_line'],facts['header_quote'],raw))
+    return 'submission_reinstated', 'The publisher explicitly reinstated this previously withdrawn submission date.'
+
+
 def accept_call(db, source_name, raw_bytes, facts):
     uid = submission_uid(facts['issuer'], facts['title'])
     old, new = facts.get('old'), facts.get('new')
@@ -112,13 +172,12 @@ def accept_call(db, source_name, raw_bytes, facts):
                          and matches_line(lines, evidence.get('line'), evidence.get('quote'))
                          for evidence in facts.get('evidence_lines', ()))
         if cited_date:
-            db.execute("""INSERT OR IGNORE INTO call_qualifications
-                (ledger_seq,uid,source_name,snapshot_hash,source_line,source_quote,source_bytes)
-                SELECT seq,uid,source_name,?,?,?,? FROM call_ledger
-                WHERE seq=(SELECT MAX(seq) FROM call_ledger WHERE uid=?)
-                AND source_name=? AND new_date=?""",
-                (hashlib.sha256(raw_bytes).hexdigest(), facts['line'], facts['quote'], raw_bytes,
-                 uid, source_name, qualified_day))
+            decision, reason = qualify_day(db, uid, qualified_day, source_name, raw_bytes, facts['line'], facts['quote'])
+    if proof and kind == 'restore' and is_day(new):
+        cited = any(new in r.get('quote','') and matches_line(lines,r.get('line'),r.get('quote'))
+                    for r in facts.get('evidence_lines', ()))
+        if cited:
+            decision, reason = restore_day(db,uid,source_name,raw_bytes,facts,facts.get('restore_blocked'))
     if proof and valid:
         digest = facts.get('original_hash') or hashlib.sha256(raw_bytes).hexdigest()
         result = store_change(db, uid, facts["issuer"], facts["title"], old, new, source_name, digest, facts["line"], facts["quote"], facts["header_line"], facts["header_quote"], raw_bytes)
@@ -154,7 +213,7 @@ def ledger_rows(db, current_only):
     fields += ', ' + snapshot_hash + ' AS snapshot_hash'
     tables = 'call_ledger l'
     if has_qualifications:
-        fields += ', q.source_line AS qualification_line, q.source_quote AS qualification_quote'
+        fields += ', q.source_line AS qualification_line, q.source_quote AS qualification_quote, q.source_name AS qualification_source, q.snapshot_hash AS qualification_hash'
         tables += ' LEFT JOIN call_qualifications q ON l.seq=q.ledger_seq'
     query = f'SELECT {fields} FROM {tables}'
     if current_only:

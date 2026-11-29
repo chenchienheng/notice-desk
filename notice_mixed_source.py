@@ -229,7 +229,7 @@ def _dated_clock_cutoff(sentence):
     if match:
         cutoff, suffix = deadline_line(match[1]), match[2]
     else:
-        reversed_ = re.fullmatch(rf'(.+?) (?:at|by) (.+?) on ({ISO})\.', sentence, re.I)
+        reversed_ = re.fullmatch(rf'(.+?) (?:at|by|is) (.+?) on ({ISO})\.', sentence, re.I)
         if not reversed_:
             return None
         cutoff = deadline_line(reversed_[1] + ' on ' + reversed_[3])
@@ -237,8 +237,12 @@ def _dated_clock_cutoff(sentence):
     clock = CLOCK.match(suffix)
     if not cutoff or cutoff[0] not in (SUBMIT, REGISTER) or not clock or minute_value(clock[0]) is None:
         return None
-    _, zone_status, end = zone_at(suffix, clock.end())
-    return cutoff if zone_status != 'unrecognized' and suffix[end:].strip() in ('', '.', ').') else None
+    zone, zone_status, end = zone_at(suffix, clock.end())
+    if zone_status == 'unrecognized' or suffix[end:].strip() not in ('', '.', ').'):
+        return None
+    # Keep wall time and its source zone together. No zone conversions or alarm times.
+    clock_key = (minute_value(clock[0]), zone.casefold()) if zone else None
+    return cutoff, clock_key
 
 
 def _contextual_submission(sentence):
@@ -259,8 +263,87 @@ def _venue(sentence):
                 or re.match(r'(?i)^(?:the |our )?(?:event|workshop|session|forum) (?:venue|location|room)\b',sentence))
 
 
+def _lifecycle_bulletin(clauses):
+    """Read a complete, affirmative publisher notice about a specific submission day."""
+    if not 1 <= len(clauses) <= 3:
+        return None
+    first, last = clauses[0], clauses[-1]
+    heading = first
+    statement = last
+    modifiers = r'(?:(?:now|hereby|formally|explicitly|officially) ){0,3}'
+    verb = r'(?P<verb>reinstates?|restores?|reconfirms?|withdraws?|rescinds?)'
+    cutoff = r'(?:the )?(?:(?:previously|formerly) )?(?:(?:withdrawn|rescinded|cancelled|canceled) )?(?:abstract |paper )?submission deadline'
+    named = rf'(?P<issuer>{NAME_PATTERN}?) {modifiers}{verb} {cutoff}'
+    named_title = rf'for (?P<title>{NAME_PATTERN})'
+    day = rf'(?P<day>{ISO})'
+    # A standalone notice names all four pieces: publisher, action, call and date.
+    if len(clauses) == 1:
+        match = re.fullmatch(rf'{named} (?:of |on ){day} {named_title}\.', first[2])
+        if not match:
+            match = re.fullmatch(rf'{named} {named_title} (?:of |on |as |as of |to ){day}\.', first[2])
+        if not match:
+            return None
+        issuer, title, action, dated = match.group('issuer', 'title', 'verb', 'day')
+        if not action.endswith('s'):
+            return None
+    else:
+        # A second exact form binds a publisher's decision to the date in that bulletin.
+        heading_action = re.fullmatch(
+            rf'(?P<issuer>{NAME_PATTERN}?) {modifiers}{verb} the call for research abstracts: (?P<title>{NAME_PATTERN})\.',
+            first[2])
+        if heading_action:
+            if len(clauses) != 2:
+                return None
+            issuer, title, action = heading_action.group('issuer', 'title', 'verb')
+            if not action.endswith('s'):
+                return None
+        else:
+            identity = _call_heading(first[2])
+            if not identity or identity[0] == 'review' or len(clauses) != 3:
+                return None
+            _, issuer, title = identity
+            publisher = rf'(?:{re.escape(issuer)}|[Tt]he publisher|[Tt]he organizer|[Ww]e)'
+            declaration = re.fullmatch(
+                rf'{publisher} {modifiers}{verb} {cutoff}(?: (?:of |on |as |to ){day})?\.', last[2])
+            if not declaration:
+                return None
+            action = declaration['verb']
+            if action.endswith('s') == bool(re.match(r'[Ww]e ', last[2])):
+                return None
+        date_clause = clauses[1][2]
+        stated = (read_cutoff(date_clause, 'open') or (None, None))[1]
+        if not stated and _scope_references(date_clause, title):
+            purpose = deadline_line(date_clause)
+            if purpose and purpose[0] == SUBMIT:
+                stated = purpose[1]
+        if not stated or (not heading_action and declaration['day'] and declaration['day'] != stated):
+            return None
+        dated = stated
+        if heading_action:
+            statement = heading
+    if not iso_day(dated) or any(not _name(value, limit) or _nonpublisher_context(value) or _qualification(value)
+                                 for value, limit in ((issuer,70), (title,100))):
+        return None
+    if action.startswith('reconfirm') and not re.search(r'\b(?:previously|formerly) (?:withdrawn|rescinded|cancelled|canceled)\b', statement[2]):
+        return None
+    restoring = action.startswith(('restore', 'reinstate', 'reconfirm'))
+    fact = located_fact('restore' if restoring else 'review', issuer, title, None,
+                        dated if restoring else None, heading, statement)
+    fact['sentence'] = statement[2]
+    fact['evidence_lines'] = [dict(line=line, quote=quote)
+                              for line, quote in dict.fromkeys((r[0],r[1]) for r in clauses)]
+    if not restoring:
+        fact['qualified_day'] = dated
+        fact['reason'] = 'The publisher explicitly withdrew the named submission deadline.'
+    return dict(issuer=issuer, title=title, attendance=None, submissions=[fact], reported_attendance=[],
+                contextual_submissions=[], registration=[], reviews=[])
+
+
 def parse_mixed(text):
     clauses=numbered_clauses(text)
+    bulletin = _lifecycle_bulletin(clauses)
+    if bulletin:
+        return bulletin
     if len(clauses)<2:
         return None
     def canonical(source):
@@ -433,7 +516,7 @@ def parse_mixed(text):
                                                 line=source[0], quote=source[1], sentence=source[2]))
             continue
         clock_cutoff = _dated_clock_cutoff(sentence)
-        cutoff=deadline_line(sentence) or clock_cutoff
+        cutoff=deadline_line(sentence) or (clock_cutoff[0] if clock_cutoff else None)
         extra=_submission_day(sentence) if not cutoff else None
         if cutoff or extra:
             relevant=True
@@ -443,7 +526,7 @@ def parse_mixed(text):
             elif role == SUBMIT and (framed or (calls and all(info[0] != 'open' for _, info in calls))):
                 issue(SUBMIT, source, 'The source does not establish an initial submission deadline for this call.')
             elif role == SUBMIT and clock_cutoff:
-                clock_facts.append((day, source))
+                clock_facts.append((day, source, clock_cutoff[1]))
             elif role==SUBMIT:
                 submissions.append(claim('open',None,day,source))
             elif role==REGISTER:
@@ -505,8 +588,15 @@ def parse_mixed(text):
     if submission_notes and not any(s['kind']=='move' for s in submissions):
         for source in submission_notes:
             issue(SUBMIT,source,'Supersession is stated without a matching affirmative submission amendment.')
-    for day, source in clock_facts:
-        if day in {r['new'] for r in submissions}:
+    time_keys = {}
+    for day, _, key in clock_facts:
+        time_keys.setdefault(day, set()).add(key)
+    for day, source, key in clock_facts:
+        if key is None:
+            issue(SUBMIT, source, 'The time zone is missing. Check the publisher before relying on this cutoff.')
+        elif len(time_keys[day]) > 1:
+            issue(SUBMIT, source, 'The stated submission times or time zones differ. Verify the intended cutoff.')
+        elif day in {r['new'] for r in submissions}:
             contextual.append(dict(role=SUBMIT, day=day, status='reported', line=source[0], quote=source[1], sentence=source[2]))
         else:
             issue(SUBMIT, source, 'The reported time needs a matching confirmed submission date for this call.')

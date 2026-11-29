@@ -93,11 +93,15 @@ def source_bundle(inbox, name):
 
 def review_lines(card):
     out=[]
+    shown=set()
     for row in card.get('date_reviews',[]):
         msg=f"{row['role']} awaiting review — {card['source']} {row['locator']}. {row['reason']}"
         if row.get('verified'):
             msg+=' Last verified: '+row['verified']+'.'
-        out.extend([msg, '  '+row['quote']])
+        citation = (msg, '  ' + row['quote'])
+        if citation not in shown:
+            shown.add(citation)
+            out.extend(citation)
     return out
 
 
@@ -172,10 +176,18 @@ def apply_mixed_read(inbox,output,report):
                 hold('attendance',event,event.get('reason','The attendance date is unverified.'))
             put('attendance',event,event.get('new'),status+' attendance' if status!='review' else 'attendance (awaiting review)',status)
         for fact in bundle.get('submissions',()):
-            if fact.get('kind') not in ('open','move'):
+            qualified_day = fact.get('qualified_day')
+            if qualified_day and any(
+                    r['uid'] == call_uid and r.get('qualification_hash') == bundle['source_hash']
+                    and r['seq'] != call.get('seq') for r in report.get('submission_history', ())
+                ) and call:
+                put('submission deadline',fact,qualified_day,'withdrawal of historical revision','historical')
+                continue
+            if fact.get('kind') not in ('open','move','restore'):
                 hold('submission deadline',fact,fact.get('reason','The submission deadline is unverified.'))
                 continue
-            checked=known.get((call_uid,fact.get('old'),fact.get('new')))
+            old = fact.get('new') if fact.get('kind') == 'restore' else fact.get('old')
+            checked=known.get((call_uid,old,fact.get('new')))
             if checked:
                 same_source = ((checked['source_name'], checked['source_hash'], checked['source_line'], checked['source_quote'])
                                == (name, bundle['source_hash'], fact['line'], fact['quote']))
