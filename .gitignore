@@ -1,0 +1,8 @@
+/inbox/
+/output/
+/.env
+/sample_inbox/*
+!/sample_inbox/synthetic-ink-check.md
+__pycache__/
+*.py[cod]
+/.venv/

@@ -1,0 +1,27 @@
+[
+  {
+    "id": "withheld",
+    "source": "call.txt",
+    "date_role": "submission deadline",
+    "person": "Willow Field Office",
+    "title": "Moss Atlas",
+    "submission_status": "submission_added",
+    "decision": "submission_added",
+    "date": "2032-04-15",
+    "observed_date": "2032-04-15",
+    "reason": "Initial submission deadline recorded.",
+    "source_line": 3,
+    "source_quote": "Abstract submissions for Moss Atlas close on 2032-04-15.",
+    "reading_receipt": {
+      "decision": "reading_complete",
+      "report": "reading_brief.json",
+      "files_seen": 1,
+      "files_read": 1,
+      "passages_read": 3,
+      "max_files": 80,
+      "max_source_bytes": 1048576,
+      "max_passages_per_source": 200,
+      "max_chars_per_passage": 1200
+    }
+  }
+]

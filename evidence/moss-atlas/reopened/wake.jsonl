@@ -1,0 +1,8 @@
+{"reason": "startup", "phase": "start", "ts": "2026-11-29T12:38:19.723518+00:00"}
+{"phase": "end", "returncode": 0, "reason": "startup", "time": "2026-11-29T12:38:19.889813+00:00"}
+{"reason": "filesystem", "phase": "start", "ts": "2026-11-29T12:38:19.902934+00:00"}
+{"phase": "end", "returncode": 0, "reason": "filesystem", "time": "2026-11-29T12:38:20.076799+00:00"}
+{"reason": "filesystem", "phase": "start", "ts": "2026-11-29T12:38:20.086239+00:00"}
+{"phase": "end", "returncode": 0, "reason": "filesystem", "time": "2026-11-29T12:38:20.258422+00:00"}
+{"reason": "startup", "phase": "start", "ts": "2026-11-29T12:38:20.309963+00:00"}
+{"phase": "end", "returncode": 0, "reason": "startup", "time": "2026-11-29T12:38:20.472851+00:00"}
