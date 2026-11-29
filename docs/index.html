@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>Notice Desk · Deadline revision demo</title>
+  <style>
+    :root { color: #172e34; background: #f6f5f0; font: 100%/1.55 "Atkinson Hyperlegible Next", system-ui, sans-serif; }
+    * { box-sizing: border-box; }
+    body { margin: 0; }
+    main { max-width: 72rem; padding: 2.1rem clamp(1rem, 4vw, 3rem); margin: auto; }
+    header { font-weight: 710; letter-spacing: -.025em; font-size: 1.15rem; border-bottom: 1px solid #c3ceca; padding-bottom: .7rem; }
+    article { display: grid; align-items: start; grid-template-columns: minmax(16rem, .85fr) minmax(20rem, 1.15fr); gap: clamp(1rem, 4vw, 4rem); margin-top: 1.7rem; }
+    h1 { font-family: "STIX Two Text", Georgia, serif; font-weight: 500; letter-spacing: -.045em; font-size: clamp(2.15rem, 4.2vw, 3.6rem); line-height: 1.06; margin: .2rem 0 1rem; }
+    p { max-width: 42ch; margin: 0 0 1.2rem; }
+    video { width: 100%; height: auto; max-height: min(74vh, 44rem); aspect-ratio: 6 / 7; display: block; background: #162e35; object-fit: contain; }
+    figure { margin: 0; }
+    figcaption { margin-top: .55rem; color: #40595e; font-size: .9rem; }
+    details { border-top: 1px solid #c3ceca; padding: .6rem 0; }
+    summary { cursor: pointer; font-weight: 640; }
+    details p, details ol { margin: .65rem 0; }
+    details ol { padding-left: 1.25rem; }
+    a { color: #185c65; text-underline-offset: .15em; }
+    :focus-visible { outline: 3px solid #943f19; outline-offset: 3px; }
+    @media (max-width: 44rem) {
+      main { padding: 1rem; }
+      article { display: flex; flex-direction: column; gap: .85rem; margin-top: 1.05rem; }
+      .intro, .notes, figure { width: 100%; }
+      .intro p { margin-bottom: 0; }
+      figure { order: 1; }
+      .notes { order: 2; }
+      h1 { margin-bottom: .55rem; }
+    }
+    @media (min-width: 44.01rem) {
+      .notes { grid-column: 1; grid-row: 2; align-self: end; }
+      figure { grid-column: 2; grid-row: 1 / span 2; }
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <header>Notice Desk</header>
+    <article>
+      <section class="intro">
+        <h1>If registration is extended, is the abstract due later?</h1>
+        <p>Follow one example notice from the publisher’s revision to the calendar entry that survives a restart.</p>
+      </section>
+      <figure>
+        <video controls playsinline preload="metadata" width="1080" height="1260" aria-label="Notice Desk live demonstration with English captions" aria-describedby="video-note">
+          <source src="Notice_Desk_Live_Run_EN_Captioned.mp4" type='video/mp4; codecs="avc1.640028"'>
+          <source src="Notice_Desk_Live_Run_EN_Captioned.webm" type='video/webm; codecs="vp9"'>
+          Your browser cannot play the embedded film.
+        </video>
+        <figcaption id="video-note">44 seconds · English captions · <a href="Notice_Desk_Live_Run_EN_Captioned.mp4">Open the MP4</a></figcaption>
+      </figure>
+      <section class="notes" aria-label="Demonstration details">
+        <details>
+          <summary>Read what happens</summary>
+          <ol>
+            <li>The Moss Atlas notice sets registration for April 8 and abstract submission for April 15.</li>
+            <li>The publisher replaces the file, keeping its name, size and timestamp. The updated brief shows registration closing on April 10. Line 3 still gives April 15 for the abstract.</li>
+            <li>Notice Desk closes and starts again. The calendar still holds one abstract submission entry for April 15.</li>
+          </ol>
+        </details>
+        <details>
+          <summary>About this recording</summary>
+          <p>This is a continuous recording of a local run with a fictional publisher. The upper pane shows Notice Desk running; the lower pane opens the actual source notice, reading brief and calendar. File delivery and restart are automated.</p>
+        </details>
+      </section>
+    </article>
+  </main>
+</body>
+</html>
