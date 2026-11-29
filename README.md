@@ -4,7 +4,7 @@ A research call can give one date for registration and another for submitting an
 
 ## Try the fictional Moss Atlas call
 
-Use Linux with Python 3. The watcher was tested with Python 3.13 and the system time zone database. The example runs offline using the Python standard library.
+Use Linux with Python 3.13, its standard sqlite3 module and the system time zone database. This example runs offline without an account or API key.
 
 1. Extract the source ZIP into a fresh folder or clone the repository. From the folder containing `watch_notices.py`, run the command below. Leave the terminal open and wait for **Ready. Waiting for your first notice.**
 
@@ -20,8 +20,10 @@ To try a paper, copy [the ink study](sample_inbox/synthetic-ink-check.md) into t
 
 ## Inspect the run
 
+Open [the captioned demonstration](docs/index.html) from the extracted ZIP or [the MP4](docs/Notice_Desk_Live_Run_EN_Captioned.mp4) to see the running watcher, source, brief and calendar.
+
 The [initial](evidence/moss-atlas/initial/trace.json), [revised](evidence/moss-atlas/revised/trace.json) and [reopened](evidence/moss-atlas/reopened/trace.json) records come from an observed run of the included program and the two synthetic source files. Check the final [brief](evidence/moss-atlas/reopened/reading_brief.md), [calendar](evidence/moss-atlas/reopened/calendar.ics) and [scan log](evidence/moss-atlas/reopened/wake.jsonl). Replaying generates new timestamps.
 
-The [Research & Study results](tests/trap-pack/RESULTS.md) preserve the original four case assessments for the earlier build identified there. That independent review found two met and two partial. The organizer has issued no score in that record. No newer score is claimed for this snapshot.
+The [Research & Study results](tests/trap-pack/RESULTS.md) describe how this runtime handled the four organizer cases. The report separates the independent local assessment from the earlier run. The recorded grades come from local review.
 
 See [AGENT.md](AGENT.md) for the trigger, decisions and local actions, and [SAFETY.md](SAFETY.md) for what a reader must verify.

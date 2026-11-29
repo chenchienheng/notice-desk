@@ -6,4 +6,4 @@ For personal documents, use directories outside the checkout and pass their path
 
 The calendar has all-day entries with no notification alarm. Confirm deadlines with an explicit clock, time zone, eligibility condition or disputed amendment against the publisher before acting. Preserve the original notice when replacing a file. Leave unclear changes in review. After an explicit cancellation, an operator considering restoration must confirm the publisher's intent and original reference. The software cannot authenticate a publisher or submit a competition entry on a reader's behalf.
 
-The earlier organizer-supplied case material is credited in [the original results](tests/trap-pack/RESULTS.md). Test source: Agentware 2026 Trap Pack, Hackathon Raptors ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)). The four test inputs and grader materials are retained separately.
+The organizer-supplied case material is credited in [the local assessment](tests/trap-pack/RESULTS.md). Test source: Agentware 2026 Trap Pack, Hackathon Raptors ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)). The four test inputs and grader materials are retained separately.
